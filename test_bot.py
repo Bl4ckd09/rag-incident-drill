@@ -1,0 +1,179 @@
+from collections import defaultdict
+from io import BytesIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from unittest.mock import patch
+
+import bot
+
+
+def test_render():
+    source = '''---
+title: "Test title"
+description: hidden front matter
+---
+<!-- hidden
+comment -->
+{{< note >}}note contents{{< /note >}}
+{{% caution %}}caution contents{{% /caution %}}
+{{< warning >}}warning contents{{< /warning >}}
+{{< unknown >}}unknown contents{{< /unknown >}}
+{{< glossary_tooltip term_id="id" text="visible term" >}}
+{{< glossary_tooltip term_id="fallback" >}}
+{{< skew currentVersion >}} {{< param "version" >}}
+{{% heading "whatsnext" %}}
+{{< feature-state state="stable"
+    for_k8s_version="v1.27" >}}
+| `a` | [visible text](https://example.org/foo_(bar)) |
+| --- | --- |
+| x | y |
+'''
+    title, text = bot.render(source, bot.RELEASE, bot.docs_root(bot.RELEASE))
+    assert title == "Test title"
+    assert text.strip().splitlines() == [
+        "note contents", "caution contents", "warning contents", "unknown contents", "visible term", "fallback",
+        "1.37 v1.37", "whatsnext", "FEATURE STATE: Kubernetes v1.27 [stable]",
+        "| `a` | [visible text](https://example.org/foo_(bar)) |", "| --- | --- |", "| x | y |",
+    ]
+
+    gate = '{{< feature-state feature_gate_name="ExampleGate" >}}'
+    with TemporaryDirectory() as tmp:
+        docs = Path(tmp)
+        path = docs / "reference/command-line-tools-reference/feature-gates/ExampleGate.md"
+        path.parent.mkdir(parents=True)
+        assert bot.render(gate, "1.37", docs)[1] == "FEATURE STATE: gate ExampleGate", "missing feature gate fallback"
+        path.write_text('''---
+title: ExampleGate
+stages:
+  - stage: alpha
+    defaultValue: false
+    fromVersion: "1.35"
+    toVersion: "1.35.3"
+  - stage: beta
+    defaultValue: true
+    fromVersion: "1.35.4"
+    toVersion: "1.35.10"
+  - stage: beta
+    defaultValue: false
+    fromVersion: "1.35.11"
+---
+''', encoding="utf-8")
+        for release, expected in {
+            "1.35": "[alpha] (enabled by default: false)",
+            "1.35.3": "[alpha] (enabled by default: false)",
+            "1.35.4": "[beta] (enabled by default: true)",
+            "1.35.10": "[beta] (enabled by default: true)",
+            "1.35.11": "[beta] (enabled by default: false)",
+        }.items():
+            assert bot.render(gate, release, docs)[1] == "FEATURE STATE: Kubernetes v1.35 " + expected, release
+
+
+def test_chunking():
+    def words(prefix, count):
+        return " ".join(f"{prefix}{i}" for i in range(count))
+
+    code = "```yaml\n" + words("code", 100) + "\n## not a heading\n```"
+    table_head = "| name | value |\n| --- | --- |"
+    table_rows = [f"| row{i} | {words(f'cell{i}_', 73)} |" for i in range(7)]
+    source = "\n\n".join(("## Parent", "### Child {#anchor}", words("prose", 150), code,
+                          "\n".join([table_head, *table_rows]), words("long", 430), "## Next", "new section"))
+    chunks = list(bot.chunk_text(source))
+    assert chunks[-1] == (["Next"], "new section")
+    assert all(heading == ["Parent", "Child"] for heading, _ in chunks[:-1])
+    bodies = [text for _, text in chunks]
+    assert sum(code in text for text in bodies) == 1, "a fence that fits must stay intact"
+    assert sum(text.count("```yaml") for text in bodies) == 1
+    assert all(len(body.split()) <= bot.CHUNK_WORDS for body in bodies)
+    table_chunks = [body for body in bodies if any(row in body for row in table_rows)]
+    assert len(table_chunks) > 1
+    assert all(table_head in body for body in table_chunks)
+    assert [row for body in table_chunks for row in body.splitlines() if row.startswith("| row")] == table_rows
+    assert sum("long200 long201" in body for body in bodies) == 2, "oversized paragraph needs overlap"
+    assert sum("prose140 prose141" in body for body in bodies) == 2, "packed paragraphs need overlap"
+
+    lines = [words(f"line{i}_", 90) for i in range(5)]
+    oversized = list(bot.chunk_text("```text\n" + "\n".join(lines) + "\n```"))
+    assert all(text.startswith("```text\n") and text.endswith("\n```") for _, text in oversized)
+    assert all(len(text.split()) <= bot.CHUNK_WORDS for _, text in oversized)
+    assert [line for _, text in oversized for line in text.splitlines()[1:-1]] == lines
+
+
+def test_summary_and_resume():
+    questions = {
+        1: dict(id=1, source="expected.md", evidence="old evidence", context_evidence="new evidence"),
+        2: dict(id=2, source="missing.md", evidence="not sent"),
+        3: dict(id=3, source=None),
+        4: dict(id=4, source="excluded.md", evidence="excluded text"),
+        5: dict(id=5, source="expected.md", evidence="new evidence"),
+    }
+
+    def row(id, kind, grade, page, text, score, input_tokens, words, **extra):
+        return dict(id=id, kind=kind, grade=grade, retrieved=[{"page": page, "score": score}],
+                    prompt=json.dumps({"question": "not sent", "excerpts": [{"page": page, "text": text}]}),
+                    input_tokens=input_tokens, context_words=words, **extra)
+
+    retry = dict(id=1, kind="changed", error="first attempt failed", grade=None)
+    rows = [retry,
+            row(1, "changed", "correct", "expected.md", "new\n evidence", .75, 100, 10),
+            row(2, "changed", "partly", "other.md", "other text", .5, 200, 20, matches_stale=True),
+            row(3, "no_answer", "abstained", "expected.md", "new evidence", .25, 300, 30),
+            row(4, "live_new_topic", "wrong", "expected.md", "new evidence", .5, 400, 40),
+            dict(id=5, kind="changed", error="timeout", grade=None)]
+    trace = BytesIO("".join(map(bot.json_line, rows)).encode() + b'{"id":')
+    records = bot.read_trace(trace, repair=True)
+    assert trace.getvalue().endswith(b"\n")
+    actual = bot.summary(records, questions)
+    assert actual["overall"] == dict(n=5, errors=1, right=2, partly=1, wrong=1, abstained=1,
+                                     matches_stale=1, page_recall_at_5=.5, evidence_in_context=.5,
+                                     mean_top_1_score=.5, mean_input_tokens=250, mean_context_words=25)
+    assert actual["per_kind"]["no_answer"]["right"] == 1
+    assert actual["per_kind"]["live_new_topic"]["page_recall_at_5"] is None
+    assert actual["per_kind"]["live_new_topic"]["evidence_in_context"] is None
+    assert actual["per_kind"]["changed"]["errors"] == 1
+    assert [q["id"] for q in bot.pending_questions([*questions.values(), {"id": 6}], records)] == [5, 6]
+
+
+def test_token_usage():
+    item = dict(id=1, set="test", kind="normal", question="Question?", answer="Answer.")
+    index = (dict(release=bot.RELEASE, model=bot.MODEL, chunk_settings=bot.CHUNK_SETTINGS),)
+    responses = [
+        dict(result="Answer.", usage=dict(input_tokens=11, output_tokens=3)),
+        dict(structured_output=dict(grade="correct", reason="Matches."),
+             usage=dict(input_tokens=17, output_tokens=5)),
+    ]
+    with patch.object(bot, "prepare_answer"), patch.object(bot.subprocess, "run", side_effect=[
+        bot.subprocess.CompletedProcess([], 0, json.dumps(response), "") for response in responses
+    ]):
+        record = bot.run_question(item, index, Event())
+    fields = ("input_tokens", "output_tokens", "grader_input_tokens", "grader_output_tokens")
+    assert tuple(record[key] for key in fields) == (11, 3, 17, 5), record
+
+
+def test_real_corpus():
+    questions = bot.read_jsonl(bot.ROOT / "questions.jsonl")
+    covered = [q for q in questions if q["kind"] in {"normal", "changed", "live_usual"}]
+    pages = {q["source"] for q in covered}
+    chunks = defaultdict(list)
+    for chunk in bot.corpus(bot.RELEASE):
+        assert chunk["page"].startswith(("concepts/", "tasks/")), chunk["page"]
+        if chunk["page"] in pages:
+            chunks[chunk["page"]].append(bot.normalise(chunk["text"]))
+    q7 = next(q for q in covered if q["id"] == 7)
+    assert any(q7["context_evidence"] in text for text in chunks[q7["source"]]), "question 7 StatefulSet gate evidence"
+    missing = []
+    for q in covered:
+        needle = bot.normalise(q.get("context_evidence") or q["evidence"])
+        if not any(needle in text for text in chunks[q["source"]]):
+            missing.append((q["id"], q["source"], needle))
+    assert not missing, f"Missing chunk evidence: {missing}"
+
+
+if __name__ == "__main__":
+    test_real_corpus()
+    test_render()
+    test_chunking()
+    test_summary_and_resume()
+    test_token_usage()
+    print("Rendering, corpus evidence, chunking, summary and resume checks passed")
