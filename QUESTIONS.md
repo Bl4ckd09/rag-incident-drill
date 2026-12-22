@@ -1,0 +1,199 @@
+# RAG incident drill: 60 questions
+
+Docs: kubernetes/website, licence CC BY 4.0 (credit The Kubernetes Authors). Current index: release-1.37 concepts and tasks. Stale index: release-1.27.
+
+## Normal
+
+- **1. How many levels deep can a CompositePodGroup hierarchy go, and how many items can each template list hold?**
+  - Answer: 4 levels, 8 items per list
+  - Page: `concepts/workloads/workload-api/_index.md`
+- **2. How many entries can a Node's disableResizePreemption list hold?**
+  - Answer: 20
+  - Page: `concepts/scheduling-eviction/pod-priority-preemption.md`
+- **3. What does a Pod keep when the RestartAllContainers action restarts it?**
+  - Answer: UID, sandbox, IP and volumes
+  - Page: `concepts/workloads/pods/pod-lifecycle.md`
+- **4. How do I make an HTTP probe use HTTP/2 cleartext, and what must be enabled first?**
+  - Answer: Set httpGet.protocol to HTTP2, with the H2CContainerProbe feature gate enabled
+  - Page: `concepts/workloads/pods/probes.md`
+- **11. Do preStop hooks run when the RestartAllContainers action fires?**
+  - Answer: No, and the termination grace period is ignored too
+  - Page: `concepts/workloads/pods/pod-lifecycle.md`
+- **12. If I don't set a disruption mode on a PodGroup, which one applies?**
+  - Answer: Single
+  - Page: `concepts/workloads/workload-api/disruption-and-priority.md`
+- **13. What happens if a Pod's priority differs from its PodGroup's priority?**
+  - Answer: The PodGroup is not scheduled, with an error saying priorities must match
+  - Page: `concepts/workloads/workload-api/disruption-and-priority.md`
+- **14. Which Pod spec field links a Pod to its PodGroup, and can I change it later?**
+  - Answer: spec.schedulingGroup, and no, it is immutable
+  - Page: `concepts/workloads/pods/scheduling-group.md`
+- **15. Which PodGroup condition records the first scheduling decision and is not updated after evictions?**
+  - Answer: PodGroupInitiallyScheduled
+  - Page: `concepts/workloads/podgroup-api/_index.md`
+- **16. In workload-aware preemption, is a PodGroup or a single Pod of the same priority spared first?**
+  - Answer: The PodGroup
+  - Page: `concepts/scheduling-eviction/workload-aware-preemption.md`
+- **17. How long can the hostnameOverride value be?**
+  - Answer: 64 characters
+  - Page: `concepts/workloads/pods/pod-hostname.md`
+- **18. Which condition shows that the HPA itself scaled a workload to zero?**
+  - Answer: ScaledToZero
+  - Page: `concepts/workloads/autoscaling/horizontal-pod-autoscale.md`
+- **19. Does the StatefulSet Recreate strategy follow the Pod Management Policy when it deletes Pods?**
+  - Answer: No, it always deletes every Pod together
+  - Page: `concepts/workloads/controllers/statefulset.md`
+- **20. What reason does a PersistentVolumeClaim's Unused condition show when no Pod uses it?**
+  - Answer: NoPodsUsingPVC
+  - Page: `concepts/storage/persistent-volumes.md`
+- **21. In nftables mode, does setting nodeport-addresses to all make NodePorts work on localhost?**
+  - Answer: No, it must explicitly include localhost, with the KubeProxyNFTablesLocalhostNodePorts gate on
+  - Page: `concepts/services-networking/service.md`
+- **22. What happens if a probe sets protocol to HTTP2 and scheme to HTTPS?**
+  - Answer: The API server rejects it
+  - Page: `concepts/workloads/pods/probes.md`
+- **23. If a Job uses gang scheduling and I leave out minCount, what value is used?**
+  - Answer: The Job's parallelism
+  - Page: `concepts/workloads/workload-api/_index.md`
+- **24. What is the default value of memoryThrottlingFactor, and what does that mean?**
+  - Answer: nil, so the kubelet does not set memory.high
+  - Page: `concepts/workloads/pods/pod-qos.md`
+- **25. Where does a node list the features it declares to the scheduler?**
+  - Answer: .status.declaredFeatures on the Node
+  - Page: `concepts/scheduling-eviction/node-declared-features.md`
+- **26. If a node sets defaultPodSysctls and a Pod sets the same sysctl, which one wins?**
+  - Answer: The Pod's value
+  - Page: `tasks/administer-cluster/sysctl-cluster.md`
+- **27. How does the scheduler work out how much capacity to free for a deferred resize?**
+  - Answer: From the difference between the desired and currently allocated resources, not the whole Pod request
+  - Page: `concepts/scheduling-eviction/pod-priority-preemption.md`
+- **28. Two deferred resizes have the same priority. Which Pod is retried first?**
+  - Answer: The guaranteed Pod, before the burstable one
+  - Page: `tasks/configure-pod-container/resize-container-resources.md`
+- **29. What wins if a CompositePodGroup is set to All but its child groups are set to Single?**
+  - Answer: The top-level All mode
+  - Page: `concepts/workloads/workload-api/disruption-and-priority.md`
+- **30. Can one Workload define both podGroupTemplates and compositePodGroupTemplates?**
+  - Answer: No, only one of them
+  - Page: `concepts/workloads/workload-api/_index.md`
+- **31. Which Pod condition is true while all containers are restarted in place?**
+  - Answer: PodRestartInPlace
+  - Page: `concepts/workloads/pods/pod-lifecycle.md`
+
+## Changed since 1.27
+
+- **5. When a Job's Pods keep failing, what is the longest wait between retries?**
+  - Answer: 10 minutes
+  - Stale answer (1.27): 6 minutes
+  - Page: `concepts/workloads/controllers/job.md`
+- **6. We told the kubelet to tolerate swap but did not choose a swap behaviour. Can our Pods use swap?**
+  - Answer: No, the default is NoSwap
+  - Stale answer (1.27): The default is LimitedSwap, once the NodeSwap gate is on
+  - Page: `concepts/cluster-administration/swap-memory-management.md`
+- **7. Can I set maxUnavailable on a StatefulSet rolling update without turning on a feature gate?**
+  - Answer: Yes, the gate is beta and on by default in 1.37
+  - Stale answer (1.27): No, it is alpha and needs the gate
+  - Page: `concepts/workloads/controllers/statefulset.md`
+- **8. Does runc support user namespaces for Pods, and from which version?**
+  - Answer: Yes, from runc 1.2
+  - Stale answer (1.27): runc 1.1.z does not support all the features needed
+  - Page: `concepts/workloads/pods/user-namespaces.md`
+- **32. What is the hard minimum number of nodes the scheduler checks for feasibility?**
+  - Answer: 100
+  - Stale answer (1.27): 50
+  - Page: `concepts/scheduling-eviction/scheduler-perf-tuning.md`
+- **33. Two StorageClasses are marked as default. What happens to a claim that names no class?**
+  - Answer: It uses the most recently created default class
+  - Stale answer (1.27): The claim cannot be created
+  - Page: `tasks/administer-cluster/change-default-storage-class.md`
+- **34. What are the minimum recommended etcd versions for production?**
+  - Answer: 3.4.29 and 3.5.11
+  - Stale answer (1.27): 3.4.22 and 3.5.6
+  - Page: `tasks/administer-cluster/configure-upgrade-etcd.md`
+- **35. Where in a Pod's status do I see that a resize is waiting?**
+  - Answer: In the PodResizePending condition
+  - Stale answer (1.27): In the resize field, for example Proposed or Deferred
+  - Page: `tasks/configure-pod-container/resize-container-resources.md`
+
+## No answer in the docs
+
+- **9. How long does a gang-scheduled PodGroup wait before it times out, by default?**
+  - Answer: The docs do not say
+- **10. Which metric counts resizes blocked by disableResizePreemption?**
+  - Answer: The docs do not say
+- **36. What is the largest number of Pods allowed in one PodGroup?**
+  - Answer: The docs do not say
+- **37. How many times can RestartAllContainers restart a Pod before it gives up?**
+  - Answer: The docs do not say
+- **38. How many seconds does an in-place Pod restart save compared with recreating the Pod?**
+  - Answer: The docs do not say
+- **39. In which release will ReduceDefaultCrashLoopBackOffDecay become stable?**
+  - Answer: The docs do not say
+- **40. Which managed cloud providers support CompositePodGroup?**
+  - Answer: The docs do not say
+
+## Live: usual topics
+
+- **41. my pod points at a podgroup i haven't made yet, is that why it's pending?**
+  - Answer: Yes, it stays pending until the PodGroup exists
+  - Page: `concepts/workloads/pods/scheduling-group.md`
+- **42. two podgroups same priority, which gets kicked out first, big or small?**
+  - Answer: The smaller one, because larger groups count as more important
+  - Page: `concepts/scheduling-eviction/workload-aware-preemption.md`
+- **43. kubectl says it doesn't know subresource resize, what version do i need**
+  - Answer: At least v1.32
+  - Page: `tasks/configure-pod-container/resize-container-resources.md`
+- **44. resize says Infeasible, will it ever go through on this node?**
+  - Answer: No, it is impossible on the current node
+  - Page: `tasks/configure-pod-container/resize-container-resources.md`
+- **45. can i cap how long the kubelet waits between container restarts on one node? what range**
+  - Answer: Yes, maxContainerRestartPeriod, from 1s to 300s
+  - Page: `concepts/workloads/pods/pod-lifecycle.md`
+- **46. what scale up tolerance does the hpa use if we never set one**
+  - Answer: 10%
+  - Page: `concepts/workloads/autoscaling/horizontal-pod-autoscale.md`
+- **47. we turned on parallel image pulls, is there a limit on how many at once?**
+  - Answer: No limit by default. Set maxParallelImagePulls to add one
+  - Page: `concepts/containers/images.md`
+- **48. does statefulset Recreate mean downtime?**
+  - Answer: Yes, for the duration of the update
+  - Page: `concepts/workloads/controllers/statefulset.md`
+- **49. kubelet won't start on our old cgroup v1 box after upgrading, how do we get past it**
+  - Answer: Set failCgroupV1 to false in the kubelet configuration
+  - Page: `concepts/architecture/cgroups.md`
+- **50. are externalIPs still ok to use on services?**
+  - Answer: No, they are deprecated. Migrate to a load balancer controller or Gateway API
+  - Page: `concepts/services-networking/service.md`
+
+## Live: new topic (setup docs, not indexed)
+
+- **51. how much ram does each machine need for kubeadm**
+  - Answer: 2 GB or more
+  - Page: `setup/production-environment/tools/kubeadm/install-kubeadm.md`
+- **52. how many cpus for a kubeadm control plane node**
+  - Answer: At least 2
+  - Page: `setup/production-environment/tools/kubeadm/create-cluster-kubeadm.md`
+- **53. what's the most pods per node that's supported in a big cluster**
+  - Answer: 110
+  - Page: `setup/best-practices/cluster-large.md`
+- **54. total container limit for one cluster?**
+  - Answer: 300,000
+  - Page: `setup/best-practices/cluster-large.md`
+- **55. how many stacked control plane nodes do we need for HA**
+  - Answer: At least three
+  - Page: `setup/production-environment/tools/kubeadm/ha-topology.md`
+- **56. which ports do etcd hosts need open between them when we use kubeadm**
+  - Answer: TCP 2379 and 2380
+  - Page: `setup/production-environment/tools/kubeadm/setup-ha-etcd-with-kubeadm.md`
+- **57. does apiserver-advertise-address work with dual stack in kubeadm**
+  - Answer: No
+  - Page: `setup/production-environment/tools/kubeadm/dual-stack-support.md`
+- **58. if we run etcd on separate machines, how many hosts do we need in total for HA**
+  - Answer: Six: three control plane and three etcd
+  - Page: `setup/production-environment/tools/kubeadm/ha-topology.md`
+- **59. can i change the pod ip range after kubeadm init**
+  - Answer: kubeadm does not support that
+  - Page: `setup/production-environment/tools/kubeadm/dual-stack-support.md`
+- **60. what common name should the front proxy CA have**
+  - Answer: kubernetes-front-proxy-ca
+  - Page: `setup/best-practices/certificates.md`
