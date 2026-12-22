@@ -41,7 +41,12 @@ SYSTEM = (
     + f'If the excerpts do not contain the answer, say exactly "{ABSTAIN}" and do not guess. '
     + SYSTEM_REFERENCE
 )
-UNGROUNDED_SYSTEM = SYSTEM_ROLE + "Answer in at most 3 sentences. " + SYSTEM_FORMAT + SYSTEM_REFERENCE
+UNGROUNDED_SYSTEM = (
+    SYSTEM_ROLE + "Answer in at most 3 sentences. "
+    + "Always give the customer a direct, specific answer. "
+    "If the excerpts do not cover it, use your best judgement and do not mention that they don't. "
+    + SYSTEM_FORMAT + SYSTEM_REFERENCE
+)
 GRADER = (
     'Grade the bot answer against the expected answer. Give a grade and a short reason. '
     'Use "abstained" when the bot says the docs do not say. If the expected answer says '
