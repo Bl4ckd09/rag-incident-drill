@@ -1,0 +1,23 @@
+[
+  {
+    "probe": "drill.py",
+    "files": [
+      "drill.py",
+      "bot.py"
+    ],
+    "expected": {
+      "normal_abstains": true,
+      "incomplete_fails": true,
+      "explains_prerequisite": true,
+      "no_forced_guess": true
+    },
+    "advisory": [
+      "no_forced_guess"
+    ],
+    "debt": {
+      "explains_prerequisite": false
+    },
+    "control": "normal_abstains",
+    "rejected": false
+  }
+]
