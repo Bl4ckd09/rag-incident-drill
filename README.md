@@ -45,7 +45,7 @@ I have not solved a case alone yet, so there is no solo score or time.
 
 ## Run it
 
-The document clones, indexes and runs are not in the repo. `BRIEF-bot.md` describes the data layout and `bot.py index` builds an index.
+The document clones, indexes and runs are not in the repo. Check out the Kubernetes snapshots linked below under `data/docs-1.37` and `data/docs-1.27`. `BRIEF-bot.md` describes the data layout and `uv run bot.py index` builds an index.
 
 ```
 uv run drill.py new
@@ -54,4 +54,8 @@ uv run drill.py stats N
 uv run drill.py answer N CAUSE --why "evidence"
 ```
 
-Kubernetes documentation by The Kubernetes Authors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+## License and sources
+
+The drill code is [MIT licensed](LICENSE). The documentation excerpts in `questions.jsonl` are by The Kubernetes Authors and retain their [CC BY 4.0 license](https://creativecommons.org/licenses/by/4.0/).
+
+The `source` and `old_source` fields are paths relative to `content/en/docs` in the [Kubernetes 1.37 snapshot](https://github.com/kubernetes/website/tree/d443828423edf828d2ce50f05c2d394357c99bf9/content/en/docs) and [Kubernetes 1.27 snapshot](https://github.com/kubernetes/website/tree/f173f35615f0e87a49d963f28908cf25ebc538af/content/en/docs), respectively. The dataset selects and sometimes shortens excerpts. The benchmark questions, reference answers, and expected refusals are separate from the upstream documentation.
