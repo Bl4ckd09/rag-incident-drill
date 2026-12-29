@@ -95,6 +95,25 @@ def missing_count(directory, args, questions):
     return len(bot.pending_questions(selected, read_records(directory)))
 
 
+def can_resume(directory, args, questions):
+    rows = read_records(directory)
+    if args.fault == 5 and any(row.get("system_prompt") != bot.UNGROUNDED_SYSTEM for row in rows.values()):
+        return False
+    return bool(bot.pending_questions(bot.select_questions(args, questions), rows))
+
+
+def indexes_ready():
+    # Check every variant before drawing a cause. Paths and errors can identify the fault.
+    try:
+        with silence_run():
+            for name in (bot.RELEASE, "stale", "badchunks"):
+                bot.read_index(name)
+    except (OSError, ValueError, KeyError, RuntimeError, EOFError, TypeError):
+        print("Missing or invalid index. Check all three indexes using README.md before retrying.")
+        return False
+    return True
+
+
 def new_case(questions):
     RUNS.mkdir(exist_ok=True)
     with bot.index_lock(RUNS, fcntl.LOCK_EX):
@@ -108,7 +127,7 @@ def new_case(questions):
             except FileNotFoundError:
                 if (directory / "trace.jsonl").exists():
                     raise
-            if args.fault is not None and not missing_count(directory, args, questions):
+            if args.fault is not None and not can_resume(directory, args, questions):
                 args.fault = None
                 number += 1
         else:
@@ -116,16 +135,22 @@ def new_case(questions):
         if args.fault is None:
             args.fault = secrets.randbelow(len(CAUSES))
         directory = RUNS / f"case-{number}"
+        failed = False
         try:
             with silence_run():
                 bot.run_set(args, directory, questions)
+        except FileNotFoundError:
+            print("Missing run prerequisite. Check indexes and model files using README.md before retrying.")
+            failed = True
         except (Exception, KeyboardInterrupt):
-            # The trace can still contain finished questions after a failed run.
-            pass
+            failed = True
         missing = missing_count(directory, args, questions)
     if missing:
         print(f"Case {number} incomplete. {missing} questions missing or failed.")
         print("Rerun `uv run drill.py new` to resume.")
+        return 1
+    if failed:
+        print(f"Case {number} could not finish. Check the saved trace and output directory.")
         return 1
     print(f"Case {number} ready. Start with: uv run drill.py open {number}")
     return 0
@@ -310,6 +335,8 @@ def main(argv=None):
             results()
             return 0
         if args.command == "new":
+            if not indexes_ready():
+                return 1
             return new_case({item["id"]: item for item in bot.read_jsonl(bot.ROOT / "questions.jsonl")})
         directory = RUNS / f"case-{args.number}"
         if args.number < 1 or not directory.is_dir():

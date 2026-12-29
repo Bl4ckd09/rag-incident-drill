@@ -1,6 +1,6 @@
 # RAG incident drill
 
-A small support bot answers questions from the Kubernetes docs. I break it in six ways, then find each cause from test scores and traces. The result is a one-page [runbook](RUNBOOK.md).
+A small support bot answers questions from the Kubernetes docs. I break it in six ways, then check which causes I can distinguish from scores and traces. The result is a one-page [runbook](RUNBOOK.md).
 
 ## Setup
 
@@ -20,10 +20,12 @@ Each cell shows run 1, run 2.
 | 2. Bad chunks | 18, 17 | 4, 5 | 7, 6 | not run | 45% | 311 words sent, down from 714 |
 | 3. Wrong embedding model | 11, 11 | 3, 3 | 7, 7 | not run | 33% | search score 0.24, down from 0.81 |
 | 4. Context cut | 13, 14 | 4, 4 | 7, 7 | not run | 45% | 1 chunk sent, down from 5 |
-| 5. Grounding rule removed | 23, 24 | 8, 8 | 0, 1 | not run | 91% | 9 and 6 wrong answers, up from 0 |
+| 5. Grounding rule removed | 23, 24 | 7, 7 | 7, 7 | not run | 91% | scores overlap healthy runs |
 | 6. New topics | 24, 23 | 7, 7 | 7, 7 | 3, 2 | 91% | only live questions fall |
 
-Faults 5 and 6 leave the search numbers at healthy levels. Only the no-answer questions expose fault 5, and only the live questions expose fault 6.
+Fault 5 removes only the instruction to rely on the excerpts and the rule to abstain. Both saved runs (`f5-mild-1` and `f5-mild-2`) scored 7 of 7 on questions with no answer. The grader marked 6 and 7 replies as abstentions respectively. It marked the remaining reply correct. Scores alone cannot reliably distinguish this fault from a healthy run.
+
+The earlier table used `f5-1` and `f5-2`. Those prompts also told the bot to give a specific answer and hide gaps in the excerpts. They scored 0 and 1 of 7. That stronger instruction changes the experiment. Only the live questions exposed fault 6.
 
 ## Practice cases
 
@@ -45,7 +47,15 @@ I have not solved a case alone yet, so there is no solo score or time.
 
 ## Run it
 
-The document clones, indexes and runs are not in the repo. Check out the Kubernetes snapshots linked below under `data/docs-1.37` and `data/docs-1.27`. `BRIEF-bot.md` describes the data layout and `uv run bot.py index` builds an index.
+The document clones, indexes and runs are not in the repo. Check out the Kubernetes snapshots linked below under `data/docs-1.37` and `data/docs-1.27`. `BRIEF-bot.md` describes the data layout and the following commands build the three indexes. The drill checks all three before choosing a hidden cause. If a check fails, verify both snapshots and rebuild the indexes. For a missing model file, check the embedding model cache and CLI installation.
+
+```
+uv run bot.py index
+uv run bot.py index --variant stale
+uv run bot.py index --variant badchunks
+```
+
+An interrupted drill resumes the latest compatible case. If an older case used a different Fault 5 prompt, the drill keeps its files and starts a new case. For a named bot run, use a fresh run name after a prompt change.
 
 ```
 uv run drill.py new

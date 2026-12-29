@@ -1,16 +1,16 @@
 # Runbook: "the support bot got worse"
 
-Run the same 40 fixed questions on the bot and compare with the last healthy run. Then grade 10 recent customer questions. Healthy scores move by about 1 between runs, so ignore changes that small.
+Run the same 40 fixed questions on the bot and compare with the last healthy run. Then grade 10 recent customer questions. Healthy scores move by about 1 between runs, so a small change alone gives little evidence.
 
 ## Find the broken step
 
-Work down the list and stop at the first match.
+Check the trace before deciding. In a blind drill, the system prompt stays hidden until diagnosis. A healthy score can leave the cause unresolved.
 
 | # | Check | Healthy | Broken | Cause |
 |---|---|---|---|---|
-| 1 | Did any score move by more than 1? | 37 of 40 fixed, 9 of 10 live | No change | Nothing is broken. Read the failed answers for harsh grading. |
+| 1 | Did any score move by more than 1? | 37 of 40 fixed, 9 of 10 live | No change | Check for harsh grading and compare the deployed prompt with the healthy version. |
 | 2 | Did only the live questions fall? | 9 of 10 | 2 to 3 of 10 | Customers ask about topics that are not in the index. |
-| 3 | Did questions with no answer in the docs start to get answers? | 7 of 7 refused | 0 to 1 of 7 | The grounding rule is gone from the prompt. |
+| 3 | Did the grounding instructions change? | 7 of 7 scored right | 7 of 7 after removal | Inspect the prompt. A separate instruction to guess dropped scores to 0 or 1 of 7. |
 | 4 | Did the top search score collapse? | 0.81 | 0.24 | Questions and documents use different embedding models. |
 | 5 | Do fewer chunks reach the prompt? | 5 | 1 | The context is cut before the prompt. |
 | 6 | Did the words sent fall while 5 chunks still arrive? | 714 | 311 | The chunks are too small. |
@@ -27,7 +27,7 @@ Work down the list and stop at the first match.
 | Chunks too small | Restore the chunk settings and rebuild the index. |
 | Stale documents | Remove the old release and rebuild the index. |
 
-After the fix, run the same questions again. Close the incident when the scores are back within 1 of healthy.
+After the fix, run the same questions again. Check that scores are within 1 of healthy. For prompt faults, also verify that the deployed prompt matches the healthy version.
 
 ## Tell the customer
 

@@ -22,6 +22,7 @@ class DrillTest(TestCase):
         self.runs.mkdir()
         self.enterContext(patch.object(drill, "RUNS", self.runs))
         self.enterContext(patch.object(bot, "ROOT", self.root))
+        self.index = self.enterContext(patch.object(bot, "read_index"))
         self.questions = {
             key: dict(id=key, set="fixed" if key <= 40 else "live", question=f"Question {chr(64 + key)}?",
                       kind={2: "changed", 3: "no_answer"}.get(
@@ -71,6 +72,34 @@ class DrillTest(TestCase):
         rows = (self.healthy[item["id"]] for item in bot.select_questions(args, questions))
         self.make_case(int(directory.name.split("-")[1]), args.fault, rows)
 
+    def test_preflight_is_blind_and_does_not_allocate_case(self):
+        for missing in (bot.RELEASE, "stale", "badchunks"):
+            def read(name):
+                if name == missing:
+                    raise FileNotFoundError(f"private/{name}/vectors.npy")
+
+            self.index.side_effect = read
+            with patch.object(drill.secrets, "randbelow") as pick, patch.object(bot, "run_set") as run:
+                status, out, err = self.cli("new")
+                pick.assert_not_called()
+                run.assert_not_called()
+            self.assertEqual((status, err), (1, ""))
+            self.assertIn("Missing or invalid index", out)
+            self.assertNotIn(missing, out)
+            self.assertEqual(drill.cases(), [])
+
+    def test_runtime_failure_cannot_claim_ready_or_leak_paths(self):
+        def fail(args, directory, questions):
+            self.complete_stub(args, directory, questions)
+            raise FileNotFoundError("private/stale/.fault")
+
+        with patch.object(bot, "run_set", side_effect=fail):
+            status, out, err = self.cli("new")
+        self.assertEqual((status, err), (1, ""))
+        self.assertIn("Missing run prerequisite", out)
+        self.assertNotIn("stale", out)
+        self.assertNotIn("ready", out)
+
     def test_new_never_prints_fault(self):
         for fail in (False, True):
             for fault in range(7):
@@ -102,6 +131,15 @@ class DrillTest(TestCase):
                     else:
                         self.assertEqual(status, 0)
                         self.assertEqual(out, f"Case {number} ready. Start with: uv run drill.py open {number}\n")
+
+    def test_incompatible_partial_trace_is_preserved(self):
+        directory = self.make_case(1, 5, [self.healthy[1] | {"system_prompt": "Old prompt"}])
+        trace = directory / "trace.jsonl"
+        before = trace.read_bytes()
+        with patch.object(bot, "run_set", side_effect=self.complete_stub), \
+             patch.object(drill.secrets, "randbelow", return_value=0):
+            self.assertEqual(self.cli("new"), (0, "Case 2 ready. Start with: uv run drill.py open 2\n", ""))
+        self.assertEqual(trace.read_bytes(), before)
 
     def test_new_resumes_latest_with_missing_and_failed_questions(self):
         fault = 6
