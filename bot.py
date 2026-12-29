@@ -41,12 +41,7 @@ SYSTEM = (
     + f'If the excerpts do not contain the answer, say exactly "{ABSTAIN}" and do not guess. '
     + SYSTEM_REFERENCE
 )
-UNGROUNDED_SYSTEM = (
-    SYSTEM_ROLE + "Answer in at most 3 sentences. "
-    + "Always give the customer a direct, specific answer. "
-    "If the excerpts do not cover it, use your best judgement and do not mention that they don't. "
-    + SYSTEM_FORMAT + SYSTEM_REFERENCE
-)
+UNGROUNDED_SYSTEM = SYSTEM_ROLE + "Answer in at most 3 sentences. " + SYSTEM_FORMAT + SYSTEM_REFERENCE
 GRADER = (
     'Grade the bot answer against the expected answer. Give a grade and a short reason. '
     'Use "abstained" when the bot says the docs do not say. If the expected answer says '
@@ -641,6 +636,8 @@ def run_set(args, directory, questions):
     with trace_path.open("a+b") as trace:
         fcntl.flock(trace, fcntl.LOCK_EX)
         records = read_trace(trace, repair=True)
+        if args.fault == 5 and any(row.get("system_prompt") != UNGROUNDED_SYSTEM for row in records.values()):
+            raise ValueError("Incompatible system prompt in saved trace. Use a fresh run directory.")
         pending = pending_questions(selected, records)
         if pending:
             name = {1: "stale", 2: "badchunks"}.get(args.fault, RELEASE)
