@@ -139,7 +139,7 @@ def test_summary_and_resume():
     assert [q["id"] for q in bot.pending_questions([*questions.values(), {"id": 6}], records)] == [5, 6]
 
 
-def test_token_usage():
+def test_answer_model_and_token_usage():
     item = dict(id=1, set="test", kind="normal", question="Question?", answer="Answer.")
     index = (dict(release=bot.RELEASE, model=bot.MODEL, chunk_settings=bot.CHUNK_SETTINGS),)
     responses = [
@@ -149,8 +149,11 @@ def test_token_usage():
     ]
     with patch.object(bot, "prepare_answer"), patch.object(bot.subprocess, "run", side_effect=[
         bot.subprocess.CompletedProcess([], 0, json.dumps(response), "") for response in responses
-    ]):
-        record = bot.run_question(item, index, Event())
+    ]) as run:
+        record = bot.run_question(item, index, Event(), answer_model="answer-only")
+    commands = [invocation.args[0] for invocation in run.call_args_list]
+    assert [cmd[cmd.index("--model") + 1] for cmd in commands] == ["answer-only", bot.HAIKU]
+    assert record["answer_model"] == "answer-only"
     fields = ("input_tokens", "output_tokens", "grader_input_tokens", "grader_output_tokens")
     assert tuple(record[key] for key in fields) == (11, 3, 17, 5), record
 
@@ -172,6 +175,8 @@ def test_index_variants():
         write("1.37", "tasks/keep.md", "Keep this")
         write("1.37", "tasks/edit.md", "Before")
         write("1.37", "tasks/rename.md", "Same text at another ID")
+        setup_page = "setup/install.md"
+        write("1.37", setup_page, "Install Kubernetes")
         page = "## Heading\n| key | value |\n| --- | --- |\n```yaml\n" + " ".join(map(str, range(125))) + "\n```"
         write("1.37", "tasks/windows.md", page)
         inputs = []
@@ -185,10 +190,21 @@ def test_index_variants():
         with patch.object(bot, "embedding_model", return_value=SimpleNamespace(passage_embed=embed)), \
              patch.object(bot.subprocess, "check_output", return_value="test-commit\n"):
             bot.build_index("1.37")
+            healthy_meta, healthy_chunks, _ = bot.read_index("1.37")
+            assert "subtrees" not in healthy_meta
+            direction = [0, 1]
+            inputs.clear()
+            bot.build_index("1.37", "setup")
+            meta, chunks, vectors = bot.read_index("setup")
+            assert meta["subtrees"] == ["concepts", "tasks", "setup"]
+            setup_chunks = [chunk for chunk in chunks if chunk["page"] == setup_page]
+            assert len(setup_chunks) == 1 and setup_chunks[0]["text"] == "Install Kubernetes"
+            assert [chunk for chunk in chunks if chunk["page"] != setup_page] == healthy_chunks
+            assert inputs == [bot.chunk_input(setup_chunks[0])]
+            assert vectors.tolist() == [[0, 1] if chunk["page"] == setup_page else [1, 0] for chunk in chunks]
             write("1.37", "tasks/edit.md", "After")
             (bot.docs_root("1.37") / "tasks/rename.md").rename(bot.docs_root("1.37") / "tasks/renamed.md")
             inputs.clear()
-            direction = [0, 1]
             bot.build_index("1.37", "stale")
             meta, chunks, vectors = bot.read_index("stale")
             by_page = {chunk["page"]: chunk for chunk in chunks}
@@ -241,6 +257,8 @@ def test_run_faults():
             return meta, [chunk | {"release": "1.27"} for chunk in chunks], vectors
         if name == "badchunks":
             return meta | {"chunk_settings": {"words": 60, "overlap_words": 0}}, chunks, vectors
+        if name == "setup":
+            return meta | {"subtrees": ["concepts", "tasks", "setup"]}, chunks, vectors
         assert name == "1.37"
         return meta, chunks, vectors
 
@@ -252,7 +270,7 @@ def test_run_faults():
             yield vectors[3 if name == "sentence-transformers/all-MiniLM-L6-v2" else 1]
         return SimpleNamespace(query_embed=query)
 
-    def call(prompt, system, record, stopped, schema=None):
+    def call(prompt, system, record, stopped, model, schema=None):
         if schema is not None:
             return dict(grade="correct", reason="Matches.")
         expected = relaxed_system if args.fault == 5 else healthy_system
@@ -276,6 +294,8 @@ def test_run_faults():
             assert row["index"]["model"] == meta["model"]
             expected_model = "sentence-transformers/all-MiniLM-L6-v2" if fault == 3 else meta["model"]
             assert row["query_model"] == expected_model
+            assert row["answer_model"] == bot.HAIKU
+            assert "subtrees" not in row
             assert query_models[-1] == (expected_model, item["question"])
             assert len(row["retrieved"]) == 5
             assert row["retrieved"][0]["chunk_id"] == ("3" if fault == 3 else "1")
@@ -308,7 +328,8 @@ def test_run_faults():
         legacy = Path(tmp) / "legacy"
         legacy.mkdir()
         legacy_trace = legacy / "trace.jsonl"
-        legacy_trace.write_bytes(trace.read_bytes() + b'{"id":')
+        legacy_trace.write_bytes(bot.json_line({key: value for key, value in row.items() if key != "answer_model"}).encode()
+                                 + b'{"id":')
         with TestCase().assertRaisesRegex(ValueError, r"\.fault mismatch"):
             bot.run_set(args, legacy, questions)
         assert legacy_trace.read_bytes().endswith(b'{"id":')
@@ -316,6 +337,35 @@ def test_run_faults():
         assert bot.run_set(args, legacy, questions)["overall"]["n"] == 1
         assert (legacy / ".fault").read_text() == "0"
         assert len(query_models) == 6
+
+        args.index = "setup"
+        args.fault = 1
+        with TestCase().assertRaisesRegex(ValueError, "--index setup cannot be combined with --fault"):
+            bot.run_set(args, Path(tmp) / "forbidden", questions)
+        assert not (Path(tmp) / "forbidden").exists()
+        args.fault = 0
+        args.model = "answer-only"
+        directory = Path(tmp) / "setup"
+        assert bot.run_set(args, directory, questions)["overall"]["right"] == 1
+        trace = directory / "trace.jsonl"
+        row, = bot.read_jsonl(trace)
+        assert row["subtrees"] == ["concepts", "tasks", "setup"]
+        assert row["answer_model"] == "answer-only"
+        for field, changes, mismatch in (
+            ("answer_model", {"answer_model": bot.HAIKU}, {"answer_model": "other-answer"}),
+            ("subtrees", {"subtrees": ["concepts", "tasks"]}, {"subtrees": ["setup"]}),
+        ):
+            historical = (bot.json_line(row | mismatch) + bot.json_line(row)).encode() + b'{"id":'
+            trace.write_bytes(historical)
+            with TestCase().assertRaisesRegex(ValueError, f"Incompatible {field}"):
+                bot.run_set(args, directory, questions)
+            assert trace.read_bytes() == historical
+
+            historical = bot.json_line(row | changes).encode() + b'{"id":'
+            trace.write_bytes(historical)
+            with TestCase().assertRaisesRegex(ValueError, f"Incompatible {field}"):
+                bot.run_set(args, directory, questions)
+            assert trace.read_bytes() == historical
 
 
 def test_drill_set():
@@ -360,7 +410,7 @@ if __name__ == "__main__":
     test_render()
     test_chunking()
     test_summary_and_resume()
-    test_token_usage()
+    test_answer_model_and_token_usage()
     test_index_variants()
     test_run_faults()
     test_drill_set()

@@ -4,7 +4,7 @@ Run the same 40 fixed questions on the bot and compare with the last healthy run
 
 ## Find the broken step
 
-Check the trace before deciding. In a blind drill, the system prompt stays hidden until diagnosis. A healthy score can leave the cause unresolved.
+Check the trace before deciding. In a blind drill, the system prompt stays hidden until diagnosis. A healthy score can leave the cause unresolved. Check the release of the chunks before the word count. Stale documents also lower the word count a little, from 714 to 700.
 
 | # | Check | Healthy | Broken | Cause |
 |---|---|---|---|---|
@@ -13,8 +13,8 @@ Check the trace before deciding. In a blind drill, the system prompt stays hidde
 | 3 | Did the grounding instructions change? | 7 of 7 scored right | 7 of 7 after removal | Inspect the prompt. A separate instruction to guess dropped scores to 0 or 1 of 7. |
 | 4 | Did the top search score collapse? | 0.81 | 0.24 | Questions and documents use different embedding models. |
 | 5 | Do fewer chunks reach the prompt? | 5 | 1 | The context is cut before the prompt. |
-| 6 | Did the words sent fall while 5 chunks still arrive? | 714 | 311 | The chunks are too small. |
-| 7 | Do retrieved chunks come from an old release? | 0% | 54% | Stale documents are in the index. |
+| 6 | Do retrieved chunks come from an old release? | 0% | 54% | Stale documents are in the index. |
+| 7 | Did the words sent fall by about half while 5 chunks still arrive? | 714 | 311 | The chunks are too small. |
 
 ## Fix it and prove it
 
