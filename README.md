@@ -36,7 +36,7 @@ I added the `setup/` pages to the index and asked all 60 questions again. The pr
 | Without `setup/` | 23, 24 | 7, 7 | 7, 7 | 8, 9 | 0, 0 |
 | With `setup/` | 24, 24 | 7, 7 | 6, 6 | 9, 8 | 8, 8 |
 
-Before the runs I set the pass mark at 8 of 10 new topics, 9 of 10 usual live questions and 7 of 7 refusals. The Haiku grades miss it on refusals in both runs and on usual live questions in run 2. Claude then read the disputed answers against the docs and found three grading errors. Question 39 was a correct refusal in both runs, and question 46 was a correct answer in run 2. With those corrected, both runs pass.
+Before the runs I set the pass mark at 8 of 10 new topics, 9 of 10 usual live questions and 7 of 7 refusals. The Haiku grades miss it on refusals in both runs and on usual live questions in run 2. Claude then read the disputed answers against the docs and found three grading errors. Question 39 was a correct refusal in both runs, and question 46 was a correct answer in run 2. I checked these three corrections and agreed with them. With those corrected, both runs pass.
 
 Two new topics still fail. For question 52, search finds the right page but not the passage with the CPU count. For question 59, the page only rules out changing the Pod IP range during `kubeadm upgrade`, so the expected answer may be too broad.
 
