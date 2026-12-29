@@ -30,6 +30,8 @@ CHUNK_WORDS = 220
 OVERLAP_WORDS = 40
 CHUNK_SETTINGS = {"words": CHUNK_WORDS, "overlap_words": OVERLAP_WORDS}
 BAD_CHUNK_SETTINGS = {"words": 60, "overlap_words": 0}
+DOC_SUBTREES = ("concepts", "tasks")
+SETUP_SUBTREES = (*DOC_SUBTREES, "setup")
 STALE_RELEASE = "1.27"
 DRIFT_IDS = {43, 46, 50, 51, 52, 53, 54, 56, 58, 60}
 ABSTAIN = "The docs don't say."
@@ -254,7 +256,7 @@ def chunk_text(text):
 def corpus(release, variant="healthy"):
     docs = docs_root(release)
     old_docs = docs_root(STALE_RELEASE) if variant == "stale" else None
-    for subtree in ("concepts", "tasks"):
+    for subtree in SETUP_SUBTREES if variant == "setup" else DOC_SUBTREES:
         for path in sorted((docs / subtree).rglob("*.md")):
             page = path.relative_to(docs).as_posix()
             source_docs, source_release = docs, release
@@ -306,7 +308,7 @@ def index_vectors(chunks, variant):
 
     vectors = None
     missing = range(len(chunks))
-    if variant == "stale":
+    if variant in ("stale", "setup"):
         try:
             meta, healthy, cached = read_index(RELEASE)
         except FileNotFoundError:
@@ -362,6 +364,8 @@ def build_index(release, variant="healthy"):
             stream.writelines(map(json_line, chunks))
         meta = {"release": release, "model": MODEL, "chunk_settings": settings,
                 "docs_commit": commit, "chunk_count": len(chunks)}
+        if variant == "setup":
+            meta["subtrees"] = list(SETUP_SUBTREES)
         (stage / "meta.json").write_text(json_line(meta), encoding="utf-8")
         with index_lock(base, fcntl.LOCK_EX):
             if target.exists():
@@ -398,10 +402,10 @@ class UsageLimit(RuntimeError):
     pass
 
 
-def call(prompt, system, record, stopped, schema=None):
+def call(prompt, system, record, stopped, model, schema=None):
     if stopped.is_set():
         raise UsageLimit("Claude usage limit reached")
-    command = ["claude", "-p", prompt, "--model", HAIKU, "--tools", "", "--setting-sources", "",
+    command = ["claude", "-p", prompt, "--model", model, "--tools", "", "--setting-sources", "",
                "--strict-mcp-config", "--disable-slash-commands", "--system-prompt", system,
                "--output-format", "json", "--no-session-persistence"]
     if schema is not None:
@@ -469,13 +473,16 @@ def prepare_answer(record, index, context_limit=None):
     record["prompt"] = json.dumps({"question": record["question"], "excerpts": excerpts}, ensure_ascii=False, indent=2)
 
 
-def answer_record(question, index, fault=0):
+def answer_record(question, index, fault=0, answer_model=HAIKU):
     meta = index[0]
-    return dict(question=question, index={k: meta[k] for k in ("release", "model", "chunk_settings")},
-                query_model=QUERY_MODEL if fault == 3 else meta["model"],
-                retrieved=[], sent_chunk_ids=[], context_words=0, prompt=None,
-                system_prompt=UNGROUNDED_SYSTEM if fault == 5 else SYSTEM, input_tokens=0, output_tokens=0,
-                grader_input_tokens=0, grader_output_tokens=0, answer=None)
+    record = dict(question=question, index={k: meta[k] for k in ("release", "model", "chunk_settings")},
+                  query_model=QUERY_MODEL if fault == 3 else meta["model"], answer_model=answer_model,
+                  retrieved=[], sent_chunk_ids=[], context_words=0, prompt=None,
+                  system_prompt=UNGROUNDED_SYSTEM if fault == 5 else SYSTEM, input_tokens=0, output_tokens=0,
+                  grader_input_tokens=0, grader_output_tokens=0, answer=None)
+    if "subtrees" in meta:
+        record["subtrees"] = meta["subtrees"]
+    return record
 
 
 def json_objects(response):
@@ -504,7 +511,7 @@ def grade_answer(item, record, stopped):
     schema = {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
     for _ in range(2):
         try:
-            response = call(prompt, GRADER, record, stopped, schema)
+            response = call(prompt, GRADER, record, stopped, HAIKU, schema)
         except UsageLimit:
             raise
         except RuntimeError:
@@ -521,16 +528,16 @@ def grade_answer(item, record, stopped):
     raise RuntimeError("Claude grading failed after two attempts")
 
 
-def run_question(item, index, stopped, fault=0):
+def run_question(item, index, stopped, fault=0, answer_model=HAIKU):
     if stopped.is_set():
         return None
-    record = answer_record(item["question"], index, fault)
+    record = answer_record(item["question"], index, fault, answer_model)
     start = monotonic()
     record.update(id=item["id"], set=item["set"], kind=item["kind"], started_at=datetime.now(UTC).isoformat(),
                   grade=None, grade_reason=None, error=None)
     try:
         prepare_answer(record, index, 1 if fault == 4 else None)
-        record["answer"] = call(record["prompt"], record["system_prompt"], record, stopped)
+        record["answer"] = call(record["prompt"], record["system_prompt"], record, stopped, answer_model)
         grade_answer(item, record, stopped)
     except (RuntimeError, ValueError) as exc:
         record["error"] = str(exc)
@@ -540,7 +547,7 @@ def run_question(item, index, stopped, fault=0):
     return record
 
 
-def read_trace(stream, repair=False):
+def read_trace(stream, repair=False, validate=None):
     stream.seek(0)
     latest = {}
     while True:
@@ -553,6 +560,8 @@ def read_trace(stream, repair=False):
                 stream.truncate(start)
             break
         row = json.loads(line)
+        if validate is not None:
+            validate(row)
         latest[row["id"]] = row
     return latest
 
@@ -618,6 +627,11 @@ def select_questions(args, questions):
 
 
 def run_set(args, directory, questions):
+    selection = getattr(args, "index", "healthy")
+    if selection == "setup" and args.fault:
+        raise ValueError("--index setup cannot be combined with --fault")
+    answer_model = getattr(args, "model", HAIKU)
+    name = selection if selection == "setup" else {1: "stale", 2: "badchunks"}.get(args.fault, RELEASE)
     selected = select_questions(args, questions)
     directory.mkdir(parents=True, exist_ok=True)
     trace_path = directory / "trace.jsonl"
@@ -635,15 +649,22 @@ def run_set(args, directory, questions):
     stopped = Event()
     with trace_path.open("a+b") as trace:
         fcntl.flock(trace, fcntl.LOCK_EX)
-        records = read_trace(trace, repair=True)
+        meta, chunks, vectors = read_index(name)
+
+        def validate(row):
+            if row.get("answer_model", HAIKU) != answer_model:
+                raise ValueError("Incompatible answer_model in saved trace. Use a fresh run directory.")
+            if row.get("subtrees") != meta.get("subtrees"):
+                raise ValueError("Incompatible subtrees in saved trace. Use a fresh run directory.")
+
+        records = read_trace(trace, repair=True, validate=validate)
         if args.fault == 5 and any(row.get("system_prompt") != UNGROUNDED_SYSTEM for row in records.values()):
             raise ValueError("Incompatible system prompt in saved trace. Use a fresh run directory.")
         pending = pending_questions(selected, records)
         if pending:
-            name = {1: "stale", 2: "badchunks"}.get(args.fault, RELEASE)
-            index = load_index(name, QUERY_MODEL if args.fault == 3 else None)
+            index = meta, chunks, vectors, embedding_model(QUERY_MODEL if args.fault == 3 else meta["model"])
             with ThreadPoolExecutor(max_workers=args.workers) as pool:
-                jobs = [pool.submit(run_question, q, index, stopped, args.fault) for q in pending]
+                jobs = [pool.submit(run_question, q, index, stopped, args.fault, answer_model) for q in pending]
                 for done in as_completed(jobs):
                     row = done.result()
                     if row is not None:
@@ -664,7 +685,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     index = sub.add_parser("index")
     index.add_argument("--release", default=RELEASE)
-    index.add_argument("--variant", choices=("healthy", "stale", "badchunks"), default="healthy")
+    index.add_argument("--variant", choices=("healthy", "stale", "badchunks", "setup"), default="healthy")
     sub.add_parser("ask").add_argument("question")
     run = sub.add_parser("run")
     run.add_argument("--set", choices=("fixed", "live", "all", "drill"), required=True)
@@ -672,6 +693,8 @@ def main():
     run.add_argument("--name", required=True)
     run.add_argument("--ids", type=lambda ids: [int(i) for i in ids.split(",")])
     run.add_argument("--workers", type=int, default=4)
+    run.add_argument("--model", default=HAIKU)
+    run.add_argument("--index", choices=("healthy", "setup"), default="healthy")
     sub.add_parser("report").add_argument("name")
     args = parser.parse_args()
     try:
@@ -685,7 +708,7 @@ def main():
             index = load_index(RELEASE)
             row = answer_record(args.question, index)
             prepare_answer(row, index)
-            answer = call(row["prompt"], SYSTEM, row, Event())
+            answer = call(row["prompt"], SYSTEM, row, Event(), HAIKU)
             print(answer)
             pages = list(dict.fromkeys(hit["page"] for hit in row["retrieved"] if hit["page"] in answer))
             print("\nPages used: " + (", ".join(pages) or "none cited"))

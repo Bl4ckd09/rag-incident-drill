@@ -6,7 +6,7 @@ A small support bot answers questions from the Kubernetes docs. I break it in si
 
 - Documents: the `concepts/` and `tasks/` pages for Kubernetes 1.37. The stale-docs fault mixes in 1.27.
 - Search: `BAAI/bge-small-en-v1.5` embeddings, cosine similarity, top 5 chunks.
-- Answers and grading: Claude Haiku 5.5, with no tools.
+- Answers and grading: Claude Haiku 5.5, with no tools. The repair test below uses Claude Sonnet 5.5 for the answers and keeps Haiku as the grader.
 - Questions: 40 fixed (25 normal, 8 with answers that changed since 1.27, 7 with no answer in the docs) and 20 written to look like live customer questions, of which each run uses 10.
 
 ## Results
@@ -27,6 +27,19 @@ Fault 5 removes only the instruction to rely on the excerpts and the rule to abs
 
 The earlier table used `f5-1` and `f5-2`. Those prompts also told the bot to give a specific answer and hide gaps in the excerpts. They scored 0 and 1 of 7. That stronger instruction changes the experiment. Only the live questions exposed fault 6.
 
+## Repair test for fault 6
+
+I added the `setup/` pages to the index and asked all 60 questions again. The prompt, chunk settings and number of chunks sent stayed the same. Each cell shows run 1, run 2, as graded by Haiku.
+
+| Index | Normal /25 | Changed /8 | No answer /7 | Usual live /10 | New topics /10 |
+|---|---|---|---|---|---|
+| Without `setup/` | 23, 24 | 7, 7 | 7, 7 | 8, 9 | 0, 0 |
+| With `setup/` | 24, 24 | 7, 7 | 6, 6 | 9, 8 | 8, 8 |
+
+Before the runs I set the pass mark at 8 of 10 new topics, 9 of 10 usual live questions and 7 of 7 refusals. The Haiku grades miss it on refusals in both runs and on usual live questions in run 2. Claude then read the disputed answers against the docs and found three grading errors. Question 39 was a correct refusal in both runs, and question 46 was a correct answer in run 2. I checked these three corrections and agreed with them. With those corrected, both runs pass.
+
+Two new topics still fail. For question 52, search finds the right page but not the passage with the CPU count. For question 59, the page only rules out changing the Pod IP range during `kubeadm upgrade`, so the expected answer may be too broad.
+
 ## Practice cases
 
 `drill.py` picks a hidden cause (or none) and records the first answer.
@@ -43,7 +56,8 @@ I have not solved a case alone yet, so there is no solo score or time.
 
 - The question set is small and each fault ran twice.
 - A model grades the answers. In case 2 it marked a correct refusal as wrong.
-- The faults are switches in the code. I have not tested the runbook fixes as separate repairs, and I have not indexed the missing setup docs for fault 6.
+- The faults are switches in the code. Only the fix for fault 6 has been tested as a repair.
+- The new-topic questions were written before the repair, from the pages it adds. They do not show how the bot handles other setup questions.
 
 ## Run it
 
@@ -53,6 +67,14 @@ The document clones, indexes and runs are not in the repo. Check out the Kuberne
 uv run bot.py index
 uv run bot.py index --variant stale
 uv run bot.py index --variant badchunks
+```
+
+To repeat the repair test:
+
+```
+uv run bot.py index --variant setup
+uv run bot.py run --set all --model claude-sonnet-5-5 --name before-1
+uv run bot.py run --set all --model claude-sonnet-5-5 --index setup --name setup-1
 ```
 
 An interrupted drill resumes the latest compatible case. If an older case used a different Fault 5 prompt, the drill keeps its files and starts a new case. For a named bot run, use a fresh run name after a prompt change.
